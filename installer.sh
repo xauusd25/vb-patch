@@ -20,40 +20,15 @@ TARBALL_URL="https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
 ACTION="install"
 WITH_FASTBOOT=0
 
-# ── colors ────────────────────────────────────────────────────────────────────
-if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-  RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[0;33m'
-  CYAN=$'\033[0;36m'; BOLD=$'\033[1m'; DIM=$'\033[2m'; RST=$'\033[0m'
-else
-  RED=""; GREEN=""; YELLOW=""; CYAN=""; BOLD=""; DIM=""; RST=""
-fi
-
-COLS="$(tput cols 2>/dev/null || echo 80)"
-case "$COLS" in ''|*[!0-9]*) COLS=80 ;; esac
-
-LOG="$(mktemp)"
-cleanup() {
-  [ -t 1 ] && printf '\033[?25h'
-  rm -f "$LOG"
-}
-trap cleanup EXIT
-[ -t 1 ] && printf '\033[?25l'
-
-# ── ui helpers ────────────────────────────────────────────────────────────────
-center() { # center "plain text" ["colored text"]
-  local plain="$1" colored="${2:-$1}" pad
-  pad=$(( (COLS - ${#plain}) / 2 ))
-  if [ "$pad" -lt 0 ]; then pad=0; fi
-  printf '%*s%s\n' "$pad" "" "$colored"
-}
+# ── plain output ──────────────────────────────────────────────────────────────
+TOTAL=5
+STEP=0
 
 banner() {
-  echo
-  if [ "$COLS" -ge 66 ]; then
-    local line
-    while IFS= read -r line; do
-      center "$line" "${CYAN}${BOLD}${line}${RST}"
-    done <<'LOGO'
+  if [ -t 1 ]; then
+    printf '\033[3J\033[2J\033[H'
+  fi
+  cat <<'LOGO'
 ██╗   ██╗██████╗       ██████╗  █████╗ ████████╗ ██████╗██╗  ██╗
 ██║   ██║██╔══██╗      ██╔══██╗██╔══██╗╚══██╔══╝██╔════╝██║  ██║
 ██║   ██║██████╔╝█████╗██████╔╝███████║   ██║   ██║     ███████║
@@ -61,49 +36,43 @@ banner() {
  ╚████╔╝ ██████╔╝      ██║     ██║  ██║   ██║   ╚██████╗██║  ██║
   ╚═══╝  ╚═════╝       ╚═╝     ╚═╝  ╚═╝   ╚═╝    ╚═════╝╚═╝  ╚═╝
 LOGO
-  else
-    center "══ VB-PATCH ══" "${CYAN}${BOLD}══ VB-PATCH ══${RST}"
-  fi
-  echo
-  center "vbmeta patcher · disable verity & verification" "${DIM}vbmeta patcher · disable verity & verification${RST}"
-  center "github.com/${REPO}" "${DIM}github.com/${REPO}${RST}"
-  echo
+  printf 'vb-patch installer\n\n'
 }
 
-TOTAL=5
-STEP=0
-step() {
-  STEP=$((STEP + 1))
-  local width=20 filled=$((STEP * 20 / TOTAL)) bar="" i
+info() { printf '%s\n' "$1"; }
+warn() { printf 'Warning: %s\n' "$1" >&2; }
+fail() { printf 'Error: %s\n' "$1" >&2; exit 1; }
+
+render_progress() {
+  local percent="$1" msg="$2" width=20 filled bar='' i
+  filled=$((percent * width / 100))
   for ((i = 0; i < width; i++)); do
-    if [ "$i" -lt "$filled" ]; then bar+="█"; else bar+="░"; fi
+    if [ "$i" -lt "$filled" ]; then bar+='#'; else bar+='-'; fi
   done
-  printf '\n%s[%s]%s %d/%d  %s%s%s\n' "$CYAN" "$bar" "$RST" "$STEP" "$TOTAL" "$BOLD" "$1" "$RST"
+  printf '\r\033[K[%s] %3d%%  %s' "$bar" "$percent" "$msg"
 }
 
-info() { printf '  %s•%s %s\n' "$CYAN" "$RST" "$1"; }
-warn() { printf '  %s!%s %s\n' "$YELLOW" "$RST" "$1"; }
-fail() { printf '\n  %s✘%s %s\n\n' "$RED" "$RST" "$1" >&2; exit 1; }
-
-SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
 run_step() { # run_step "message" command args...
-  local msg="$1" pid i=0 rc=0
+  local msg="$1" rc=0
   shift
-  "$@" >>"$LOG" 2>&1 &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    printf '\r  %s%s%s %s' "$CYAN" "${SPIN[i % 10]}" "$RST" "$msg"
-    i=$((i + 1))
-    sleep 0.08
-  done
-  wait "$pid" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    printf '\r\033[K  %s✔%s %s\n' "$GREEN" "$RST" "$msg"
+  if [ -t 1 ]; then
+    render_progress "$((STEP * 100 / TOTAL))" "$msg"
   else
-    printf '\r\033[K  %s✘%s %s\n' "$RED" "$RST" "$msg"
-    echo "${DIM}── last log lines ──${RST}" >&2
-    tail -n 15 "$LOG" >&2 || true
-    exit 1
+    printf '%s... ' "$msg"
+  fi
+
+  if "$@" >/dev/null; then
+    STEP=$((STEP + 1))
+    if [ -t 1 ]; then
+      render_progress "$((STEP * 100 / TOTAL))" "$msg"
+    else
+      printf 'done\n'
+    fi
+  else
+    rc=$?
+    if [ -t 1 ]; then printf '\n' >&2; fi
+    printf '%s (failed)\n' "$msg" >&2
+    return "$rc"
   fi
 }
 
@@ -179,9 +148,6 @@ install_fastboot() {
 # ── steps ─────────────────────────────────────────────────────────────────────
 check_system() {
   detect_platform
-  info "platform      : ${BOLD}${PLATFORM}${RST}${PM:+ (${PM})}"
-  info "install dir   : ${INSTALL_DIR}"
-  info "launcher dir  : ${BIN_DIR}"
 }
 
 ensure_deps() {
@@ -194,25 +160,23 @@ ensure_deps() {
   fi
 
   if [ "${#missing[@]}" -eq 0 ] && [ "${NEED_FASTBOOT:-0}" -eq 0 ]; then
-    printf '  %s✔%s python3, curl, tar%s present\n' "$GREEN" "$RST" \
-      "$([ "$WITH_FASTBOOT" -eq 1 ] && echo ', fastboot')"
     return
   fi
 
   [ -n "$PM" ] || fail "No supported package manager found. Install manually: ${missing[*]:-fastboot}"
 
   if [ -n "$SUDO" ]; then
-    info "sudo is needed to install packages"
+    printf 'Administrator access is needed to install packages.\n' >&2
     sudo -v || fail "sudo authentication failed"
   elif [ "$PLATFORM" = "linux" ] && [ "$(id -u)" -ne 0 ]; then
     fail "Need root or sudo to install: ${missing[*]:-fastboot}"
   fi
 
   if [ "${#missing[@]}" -gt 0 ]; then
-    run_step "Installing ${missing[*]}" pm_install "${missing[@]}"
+    pm_install "${missing[@]}" >/dev/null || return $?
   fi
   if [ "${NEED_FASTBOOT:-0}" -eq 1 ]; then
-    run_step "Installing fastboot" install_fastboot
+    install_fastboot >/dev/null || return $?
   fi
 }
 NEED_FASTBOOT=0
@@ -255,41 +219,44 @@ path_hint() {
     *":$BIN_DIR:"*) return ;;
   esac
   echo
-  warn "${BIN_DIR} is not in your PATH. Add it with:"
-  printf '      %sexport PATH="%s:$PATH"%s\n' "$BOLD" "$BIN_DIR" "$RST"
-  printf '    (put that line in ~/.bashrc or ~/.zshrc to make it permanent)\n'
+  warn "$BIN_DIR is not in your PATH. Add this line to ~/.bashrc or ~/.zshrc:"
+  printf '  export PATH="%s:$PATH"\n' "$BIN_DIR"
 }
 
 do_install() {
   banner
-  step "Checking system";       check_system
-  step "Checking dependencies"; ensure_deps
-  step "Downloading vb-patch";  run_step "Fetching source (${BRANCH})" fetch_source
-  step "Installing launchers";  run_step "Creating vb-patch and vbp commands" write_launchers
-  step "Verifying";             run_step "Running vb-patch --version" verify
+  run_step "Checking system" check_system
+  run_step "Checking dependencies" ensure_deps
+  run_step "Downloading vb-patch" fetch_source
+  run_step "Installing launchers" write_launchers
+  run_step "Verifying" verify
+  if [ -t 1 ]; then printf '\n'; fi
 
-  echo
-  printf '  %s✔ vb-patch installed%s  (%s)\n' "$GREEN$BOLD" "$RST" "$("$BIN_DIR/vb-patch" --version)"
+  printf 'Platform: %s%s\n' "$PLATFORM" "${PM:+ ($PM)}"
+  printf 'Install directory: %s\n' "$INSTALL_DIR"
+  printf 'Command directory: %s\n' "$BIN_DIR"
+  printf 'vb-patch installed (%s)\n' "$("$BIN_DIR/vb-patch" --version)"
   path_hint
   if ! command -v fastboot >/dev/null 2>&1; then
     echo
-    warn "fastboot not found - only needed for ${BOLD}vb-patch patch --flash${RST}."
-    info "install it by re-running with ${BOLD}--with-fastboot${RST}"
+    warn "fastboot not found - only needed for vb-patch patch --flash."
+    info "re-run with --with-fastboot to install it."
   fi
   echo
-  printf '  %sUsage%s\n' "$BOLD" "$RST"
-  printf '    vb-patch vbmeta.img            %s# patch -> vbmeta_patched.img%s\n' "$DIM" "$RST"
-  printf '    vb-patch info vbmeta.img       %s# show header + flags%s\n' "$DIM" "$RST"
-  printf '    vb-patch patch -f vbmeta.img   %s# patch and flash with fastboot%s\n' "$DIM" "$RST"
-  printf '    vb-patch --help\n\n'
+  printf 'Usage:\n'
+  printf '  vb-patch vbmeta.img            # patch -> vbmeta_patched.img\n'
+  printf '  vb-patch info vbmeta.img       # show header + flags\n'
+  printf '  vb-patch patch -f vbmeta.img   # patch and flash with fastboot\n'
+  printf '  vb-patch --help\n\n'
 }
 
 do_uninstall() {
   banner
   detect_platform
+  printf 'Removing vb-patch...\n'
   rm -rf "$INSTALL_DIR"
   rm -f "$BIN_DIR/vb-patch" "$BIN_DIR/vbp"
-  printf '  %s✔ vb-patch removed%s\n\n' "$GREEN$BOLD" "$RST"
+  printf 'vb-patch removed.\n'
 }
 
 # ── main ──────────────────────────────────────────────────────────────────────
@@ -303,3 +270,4 @@ for arg in "$@"; do
 done
 
 if [ "$ACTION" = "uninstall" ]; then do_uninstall; else do_install; fi
+
