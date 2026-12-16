@@ -8,6 +8,7 @@
 #
 #  Options:
 #    --with-fastboot   also install fastboot (needed for `vb-patch patch --flash`)
+#    --update          update vb-patch
 #    --uninstall       remove vb-patch
 #    -h, --help        show this help
 # ──────────────────────────────────────────────────────────────────────────────
@@ -110,6 +111,26 @@ detect_platform() {
 
   if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  fi
+}
+
+ask_action() {
+  [ "$ACTION" = "install" ] || return 0
+  detect_platform
+  [ -x "$BIN_DIR/vb-patch" ] || return 0
+
+  if [ -t 1 ] && [ -r /dev/tty ]; then
+    printf 'vb-patch is already installed.\n'
+    printf 'Choose an action: [1] Update  [2] Uninstall  [3] Exit: '
+    local choice="1"
+    read -r choice < /dev/tty || choice="1"
+    case "$choice" in
+      2) ACTION="uninstall" ;;
+      3) exit 0 ;;
+      *) ACTION="update" ;;
+    esac
+  else
+    ACTION="update"
   fi
 }
 
@@ -262,6 +283,7 @@ do_uninstall() {
 # ── main ──────────────────────────────────────────────────────────────────────
 for arg in "$@"; do
   case "$arg" in
+    --update)        ACTION="update" ;;
     --uninstall)     ACTION="uninstall" ;;
     --with-fastboot) WITH_FASTBOOT=1 ;;
     -h | --help)     usage; exit 0 ;;
@@ -269,5 +291,6 @@ for arg in "$@"; do
   esac
 done
 
+ask_action
 if [ "$ACTION" = "uninstall" ]; then do_uninstall; else do_install; fi
 
